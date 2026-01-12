@@ -47,16 +47,103 @@ void ls_command() {
     struct dinode root_inode;
     read_inode(ROOTINO, &root_inode);
 
-    // TODO: Iterate over root_inode.addrs[], cast to struct dirent, and print
-    printf("Listing root directory...\n"); 
+    struct dirent *de;
+    char buf[BSIZE];
+    struct dinode file_inode;
+
+    // Iterate over direct blocks of the root directory
+    for (int i = 0; i < NDIRECT; i++) {
+        uint block_num = root_inode.addrs[i];
+        
+        // If the address is 0, this block is not used
+        if (block_num == 0)
+            continue;
+
+        // Read the directory data block
+        read_block(block_num, buf);
+        de = (struct dirent *)buf;
+
+        // Iterate over directory entries within this block
+        for (int j = 0; j < BSIZE / sizeof(struct dirent); j++) {
+            if (de[j].inum == 0)
+                continue; // Empty directory entry
+
+            // Read the inode for this specific file to get Type and Size
+            read_inode(de[j].inum, &file_inode);
+
+            // Print format: Name Type Inode Size
+            printf("%s %d %d %d\n", de[j].name, file_inode.type, de[j].inum, file_inode.size);
+        }
+    }
 }
 
 void cp_command(char *xv6_name, char *linux_name) {
     struct dinode root_inode;
     read_inode(ROOTINO, &root_inode);
 
-    // TODO: Find xv6_name in root_inode, get its inode, and write data to linux_name
-    printf("Copying %s to %s...\n", xv6_name, linux_name);
+    struct dirent *de;
+    char buf[BSIZE];
+    int found = 0;
+    uint target_inum = 0;
+
+    // Search for the file in the root directory
+    for (int i = 0; i < NDIRECT; i++) {
+        uint block_num = root_inode.addrs[i];
+        if (block_num == 0) continue;
+
+        read_block(block_num, buf);
+        de = (struct dirent *)buf;
+
+        for (int j = 0; j < BSIZE / sizeof(struct dirent); j++) {
+            if (de[j].inum == 0) continue;
+
+            // Check if name matches
+            if (strncmp(de[j].name, xv6_name, DIRSIZ) == 0) {
+                target_inum = de[j].inum;
+                found = 1;
+                break;
+            }
+        }
+        if (found) break;
+    }
+    if (!found) {
+        // Exact error message required by the assignment
+        fprintf(stderr, "File %s does not exist in the root directory\n", xv6_name);
+        exit(1);
+    }
+    // Read the target file's inode
+    struct dinode target_inode;
+    read_inode(target_inum, &target_inode);
+
+    // Open linux for writing
+    int out_fd = open(linux_name, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+    if (out_fd < 0) {
+        perror("open linux file");
+        exit(1);
+    }
+
+    // Write data blocks to linux file
+    int bytes_left = target_inode.size;
+
+    for(int i = 0; i < NDIRECT; i++){
+        if(bytes_left <= 0) break;
+
+        uint block_num = target_inode.addrs[i];
+        if(block_num == 0) break; // shouldnt happend if size >0
+        read_block(block_num, buf);
+
+        // determine how much to write
+        int bytes_to_write = (bytes_left < BSIZE) ? bytes_left : BSIZE;
+
+        if(write(out_fd, buf, bytes_to_write) != bytes_to_write){
+            perror("write to linux file");
+            close(out_fd);
+            exit(1);
+        }
+        bytes_left -= bytes_to_write;
+
+    }
+    close(out_fd);
 }
 
 int main(int argc, char *argv[]) {

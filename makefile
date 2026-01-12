@@ -1,5 +1,5 @@
 CC = gcc
-CFLAGS = -wall -g
+CFLAGS = -Wall -g
 all: hw5
 
 hw5: hw5.c fs.h
